@@ -1,0 +1,362 @@
+@part Comprendre | Une machine très simple, très rapide.
+# boucle | La boucle | Lire, décoder, exécuter
+lead: Un processeur ne comprend ni Python, ni les images, ni les robots. Il sait additionner, comparer, copier et sauter. Tout le reste est une affaire de patience.
+but: Suivre une instruction depuis la mémoire jusqu'au résultat.
+prep: Rien.
+@sim hero
+Appuie sur « Avancer » et suis les trois temps. Ce petit programme multiplie 4 par 3, sans savoir multiplier.
+## Les pièces
+@table Pièce | Rôle
+Compteur de programme (PC, ou IP) | Adresse de la prochaine instruction
+Registre d'instruction | L'instruction en cours
+Unité de commande | Elle ouvre les bonnes portes au bon moment
+Unité arithmétique et logique (ALU) | Elle calcule
+Registres | Quelques cases très rapides
+@end
+## Programme et données, même mémoire
+C'est l'idée de **von Neumann** : une instruction est un nombre, rangé comme les autres. Un programme peut donc en charger un autre. Un défaut aussi : si une donnée est prise pour une instruction, tout s'effondre. C'est la base de nombreuses attaques.
+L'architecture de **Harvard** sépare les deux mémoires. Les microcontrôleurs AVR la suivent.
+## Processeur ou microcontrôleur ?
+Un **microprocesseur** a besoin de mémoire et de périphériques autour de lui. Un **microcontrôleur** a tout dans la même puce. Le premier vise la vitesse, le second la simplicité.
+> **Pourquoi le 8086 ?** Il date de 1978, mais tes ordinateurs PC en sont les descendants directs, et ses programmes tournent encore. Il est assez petit pour être compris en entier.
+? Que contient IP pendant que le processeur exécute une instruction ? | Déjà l'adresse de la **suivante**.
+? Processeur à 3 GHz, 2 instructions par cycle. Combien par seconde ? | 6 milliards.
+# nombres | Nombres et drapeaux | Seize bits, deux lectures
+lead: Le même mot vaut 65 535 ou −1. Le processeur ne choisit pas. C'est toi qui choisis, par l'instruction de saut que tu écris ensuite.
+but: Manier l'hexadécimal, le complément à deux et les drapeaux.
+prep: La boucle.
+Un chiffre hexadécimal vaut quatre bits. `2Fh` se lit `0010 1111`.
+Pour changer le signe en **complément à deux** : inverser tous les bits, puis ajouter 1. Sur $n$ bits, on va de $-2^{n-1}$ à $2^{n-1}-1$. L'addition est alors la même avec ou sans signe : un seul circuit suffit.
+@sim drapeaux
+@table Drapeau | Vaut 1 quand | Sert à
+Z (zéro) | Le résultat est nul | Tester une égalité
+S (signe) | Le bit de gauche vaut 1 | Lire le signe
+C (retenue) | Dépassement **sans** signe | Comparer des nombres sans signe
+O (débordement) | Dépassement **avec** signe | Comparer des nombres signés
+@end
+`cmp a, b` calcule $a - b$, jette le résultat et garde les drapeaux.
+@code 02_maximum.asm
+Mêmes données, mêmes `cmp`. Avec `jle`, le maximum est 012Ch, soit 300. Avec `jbe`, c'est FFFFh : le −1, lu comme 65 535. **Se tromper de saut donne un programme qui marche… jusqu'au premier nombre négatif.**
+@table Test | Signé | Non signé
+Plus grand | `jg` | `ja`
+Plus petit | `jl` | `jb`
+Égal | `je` | `je`
+@end
+? −20 sur 8 bits ? | 20 = 0001 0100, inversé 1110 1011, plus 1 : 1110 1100 = ECh.
+? 7Fh + 01h sur 8 bits : C et O ? | 80h. C = 0, O = 1 : 127 + 1 donne −128 en signé.
+# registres | L'architecture 8086 | Registres et segments
+lead: Des registres de 16 bits ne peuvent désigner que 64 Ko. Le 8086 en adresse seize fois plus. L'astuce a fait souffrir des générations de programmeurs.
+but: Connaître les registres et calculer une adresse physique.
+prep: Nombres et drapeaux.
+@table Registre | Usage habituel
+AX (AH, AL) | Calculs, multiplication, division
+BX | Adresse de base
+CX | Compteur de boucles
+DX | Suite de AX, ports
+SI, DI | Adresses source et destination
+SP, BP | Pile
+IP | Instruction suivante
+CS, DS, SS, ES | Segments : code, données, pile, extra
+@end
+## Le calcul d'adresse
+= \text{adresse physique} = \text{segment} \times 16 + \text{décalage}
+@sim segments
+Décaler le segment de quatre bits et ajouter : on obtient 20 bits, soit 1 Mo. **La même case a donc 4096 noms différents.** Comparer deux adresses « segment:décalage » sans les calculer est une erreur classique.
+Le 8086 est fait de deux unités : l'une va chercher les instructions d'avance dans une file de 6 octets, l'autre exécute. C'était déjà un début de pipeline.
+? CS = 1234h, IP = 0010h. Adresse physique ? | 12340h + 0010h = 12350h.
+? Deux programmes chargés dans des segments différents. Qu'est-ce qui les empêche de se gêner ? | Rien : le 8086 n'a aucune protection. Elle arrive avec le 80286, puis la pagination du 80386.
+@part L'assembleur | Écrire une instruction à la fois.
+# adressage | Premiers programmes | Où sont les données ?
+lead: `mov ax, 5` et `mov ax, [5]` : deux crochets de différence. L'un donne cinq, l'autre va regarder dans la case numéro cinq.
+but: Utiliser les modes d'adressage et écrire une boucle.
+prep: L'architecture 8086.
+@table Mode | Exemple | On obtient
+Immédiat | `mov ax, 5` | Le nombre 5
+Registre | `mov ax, bx` | Le contenu de BX
+Direct | `mov ax, [1234h]` | Le contenu de la case 1234h
+Indirect | `mov ax, [si]` | La case dont l'adresse est dans SI
+Indexé | `mov ax, [bx + si + 4]` | Case d'un tableau, champ d'une fiche
+@end
+> En mémoire, le 8086 range l'octet **faible d'abord** : `1234h` devient `34 12`. On dit « petit-boutiste ».
+@code 01_somme.asm
+## Trois détails de métier
+- `xor ax, ax` met à zéro en 2 octets, au lieu de 3 pour `mov ax, 0`.
+- `loop` diminue CX et saute s'il n'est pas nul. Avec CX = 0 au départ, il ferait **65 536** tours.
+- `div bx` divise DX:AX par BX. Oublier de vider DX donne un résultat faux, ou une interruption de division.
+? Que vaut SI à la fin de la première boucle ? | L'adresse juste après le tableau : début + 12.
+? Il n'existe pas de `mov [a], [b]`. Comment copier ? | Par un registre : `mov ax, [b]` puis `mov [a], ax`.
+# pile | La pile | Appeler et revenir
+lead: Un sous-programme doit savoir où revenir. S'il s'appelle lui-même cinq fois, il lui faut cinq adresses de retour. Une pile d'assiettes suffit.
+but: Écrire un sous-programme avec paramètres et dessiner sa pile.
+prep: Premiers programmes.
+La pile grandit **vers le bas**. `push` : SP diminue de 2, puis on écrit. `pop` : on lit, puis SP augmente de 2. `call` empile l'adresse de retour, `ret` la reprend.
+@code 03_factorielle.asm
+Chaque appel prend 6 octets : paramètre, adresse de retour, ancien BP. SP descend donc de 6 en 6. À la fin, il est revenu exactement à sa place.
+@table Adresse | Contenu vu depuis `fact`
+`[bp + 4]` | Le paramètre
+`[bp + 2]` | L'adresse de retour
+`[bp]` | L'ancien BP
+`[bp − 2]` | Une variable locale, si on en réserve
+@end
+> **Deux pannes célèbres.** Un `push` de trop avant `ret`, et le processeur « revient » n'importe où. Une variable locale trop petite, et des données trop longues écrasent l'adresse de retour : c'est le **débordement de tampon**, porte d'entrée de nombreux piratages.
+C'est aussi pourquoi un compilateur C fait exactement la même chose, à chaque fonction que tu écris.
+? Combien d'octets de pile pour fact(8) ? | 8 × 6 = 48, plus rien d'autre.
+? Le sous-programme modifie CX, et l'appelant s'en sert. Que faire ? | `push cx` au début, `pop cx` avant de revenir. Et l'écrire dans le commentaire.
+# chaines | Dialoguer | Clavier, écran, texte
+lead: Une lettre est un nombre. Passer en minuscule, c'est mettre un bit à 1. Tester un palindrome, c'est faire avancer deux doigts l'un vers l'autre.
+but: Lire une ligne, parcourir une chaîne et répondre.
+prep: La pile.
+Le système d'exploitation offre ses services par une interruption. Sous DOS, c'est `int 21h`, avec le numéro du service dans AH.
+@table AH | Service
+01h | Lire une touche, rangée dans AL
+02h | Afficher le caractère DL
+09h | Afficher la chaîne DS:DX, jusqu'au `$`
+0Ah | Lire une ligne dans un tampon
+4Ch | Quitter
+@end
+@code 04_palindrome.asm
+**L'astuce** : `or ax, 2020h` traite deux lettres à la fois. En ASCII, `A` vaut 41h et `a` vaut 61h : un seul bit de différence.
+Linux et Windows actuels fonctionnent de la même façon, avec l'instruction `syscall`. Un programme ne touche jamais l'écran lui-même : il **demande**.
+? Pourquoi `'7' - '0'` donne-t-il 7 ? | Les chiffres se suivent dans la table : de 30h à 39h.
+? Que se passe-t-il si l'on oublie le `$` ? | L'affichage continue dans la mémoire, jusqu'au prochain octet 24h.
+# interruptions | Les interruptions | Être appelé sans prévenir
+lead: Une touche, un minuteur, une division par zéro. Le processeur lâche tout, court à une adresse, règle l'affaire et reprend. Le programme n'a rien vu.
+but: Installer un vecteur et écrire une routine qui n'abîme rien.
+prep: La pile.
+Les 1024 premiers octets de la mémoire contiennent **256 adresses** de 4 octets : la table des vecteurs. L'interruption $n$ se trouve à l'adresse $4n$.
+@flow 1. Empiler::drapeaux, CS, IP | 2. Masquer::IF = 0 | 3. Sauter::à l'adresse lue en 4n | 4. Traiter::ta routine | 5. IRET::dépiler IP, CS, drapeaux
+@table Sorte | Exemple | Quand
+Exception | Division par zéro, n° 0 | Causée par l'instruction
+Logicielle | `int 21h` | Demandée
+Matérielle masquable | Minuteur, clavier | N'importe quand, si IF = 1
+Non masquable (NMI) | Panne de mémoire | Toujours
+@end
+@code 05_interruption.asm
+> **Les trois règles** : sauver tout ce que l'on touche, faire court, finir par `iret`. Une routine qui oublie de sauver AX crée une panne qui n'arrive qu'une fois par heure.
+Regarde le commentaire dans la routine : le 8086 empile l'adresse **suivant** la division, ses successeurs celle de la division elle-même. Un même programme peut donc se comporter autrement sur deux puces d'une même famille.
+? Adresse du vecteur 21h ? | $4 \times 21h = 84h$.
+? Pourquoi charger CS **et** IP avec les interruptions masquées ? | Si une interruption tombait entre les deux écritures du vecteur, elle sauterait à une adresse à moitié changée.
+@part Autour du processeur | Bus, mémoires et circuits.
+# bus | Les bus | À qui parle-t-on ?
+lead: Vingt fils pour dire où, seize pour dire quoi, quelques-uns pour dire comment. Et une question à chaque instant : quel circuit doit répondre ?
+but: Dessiner une carte mémoire et décoder des adresses.
+prep: L'architecture 8086.
+@table Bus | Rôle | Sur le 8086
+Adresses | Où | 20 fils : $2^{20}$ = 1 Mo
+Données | Quoi | 16 fils, partagés avec les adresses
+Commande | Lire, écrire, mémoire ou port | RD, WR, M/IO, ALE
+@end
+Le 8086 économise des broches : les mêmes fils portent l'adresse, puis la donnée. Un signal, **ALE**, dit à un registre extérieur de retenir l'adresse. Un cycle de bus dure 4 périodes d'horloge, plus des **états d'attente** si la mémoire est lente.
+@sim decodage
+## Décoder
+Une mémoire de $2^n$ octets reçoit directement les $n$ fils du bas. Les fils du **haut** choisissent quel circuit répond.
+@code 06_decodage.py
+- **Décodage complet** : chaque circuit a une seule adresse.
+- **Décodage partiel** : moins de portes, mais des images fantômes.
+- **Conflit** : deux circuits imposent des niveaux opposés sur le même fil. Le courant peut les détruire.
+> Au démarrage, le 8086 lit sa première instruction en **FFFF0h**. Une mémoire permanente doit donc se trouver tout en haut.
+? Mémoire de 32 Ko : combien de fils d'adresse ? | 15.
+? Combien de boîtiers de 8 Ko pour 64 Ko ? Quel décodeur ? | 8, avec un décodeur 3 vers 8, comme le 74HC138.
+# ports | Entrées et sorties | Le 8255 et le minuteur
+lead: Pour allumer une lampe, un processeur écrit un nombre à une adresse. De l'autre côté, un circuit transforme ce nombre en volts.
+but: Programmer un port parallèle et comprendre scrutation, interruption et DMA.
+prep: Les bus, les interruptions.
+Deux façons de ranger les périphériques : dans la mémoire, avec `mov`, ou dans un espace à part, avec `in` et `out`. Le 8086 permet les deux.
+## Le 8255
+Trois ports de 8 bits, A, B et C, et un registre de commande.
+@table Bit du mot de commande | Rôle
+7 | 1 : configurer
+6 et 5 | Mode du groupe A
+4 | Port A : 1 en entrée, 0 en sortie
+3 | Port C haut
+2 | Mode du groupe B
+1 | Port B
+0 | Port C bas
+@end
+`10000010b` : mode simple, A en sortie, B en entrée.
+@snippet Assembleur 8086 : allumer la lampe 3 si le bouton 0 est enfoncé
+        mov  al, 10000010b
+        out  63h, al            ; configurer
+        in   al, 61h            ; lire le port B
+        and  al, 1              ; garder le bouton 0
+        mov  cl, 3
+        shl  al, cl             ; l'amener a la place 3
+        out  60h, al            ; ecrire le port A
+@end
+## Trois façons d'attendre
+@table Méthode | Principe | Pour
+Scrutation | « Tu es prêt ? Tu es prêt ? » | Réponse immédiate, programme simple
+Interruption | « Préviens-moi » | Événements rares
+DMA | « Copie tout, préviens-moi à la fin » | Disque, son, image
+@end
+? Mot de commande pour A et B en entrée, C en sortie, mode 0 ? | `10010010b` = 92h.
+? 1 Mo par seconde, une interruption par octet, 50 cycles chacune, 10 MHz. Possible ? | 50 millions de cycles par seconde : non. Il faut le DMA.
+@part La vitesse | Pourquoi le même programme va dix fois plus vite.
+# cache | Le cache | La mémoire est loin
+lead: Pendant que la mémoire principale répond, un processeur actuel pourrait faire des centaines de calculs. Alors il garde sous la main ce qu'il vient d'utiliser.
+but: Prévoir un taux d'échec et écrire une boucle qui respecte le cache.
+prep: Les bus.
+Les programmes sont prévisibles. Ils réutilisent la même donnée (**localité temporelle**) et la voisine (**localité spatiale**). Le cache copie donc des **lignes** entières, de 64 octets en général.
+= t_{moyen} = t_{cache} + taux_{échec} \times t_{mémoire}
+@sim cache
+@code 07_cache.py
+**Même calcul, mêmes accès, un ordre différent** : 16 cycles ou 204. En C, un tableau est rangé ligne par ligne. Le parcourir par colonnes va chercher une nouvelle ligne de cache à chaque fois.
+## Où ranger une ligne ?
+@table Organisation | Avantage | Défaut
+Directe | Simple, rapide | Deux adresses peuvent se chasser sans fin
+Associative à $n$ voies | Le bon compromis | Il faut choisir qui sort
+@end
+La fin de l'essai montre ce combat : 100 % d'échecs en direct, 1,6 % avec seulement deux voies.
+? Tableau d'entiers de 4 octets lu dans l'ordre, lignes de 64. Taux d'échec ? | 1 sur 16, soit 6,25 %.
+? Cache 32 Ko, 8 voies, lignes de 64 octets. Combien d'ensembles ? | $32768/64/8 = 64$.
+# pipeline | Le pipeline | Travailler à la chaîne
+lead: Une voiture sort de l'usine chaque minute, et pourtant il faut un jour pour la construire. Le processeur fait pareil avec les instructions.
+but: Remplir un diagramme de pipeline et repérer les blocages.
+prep: La boucle.
+@table Étage | Travail
+LI | Lire l'instruction
+DI | Décoder, lire les registres
+EX | Calculer
+ME | Accéder à la mémoire
+ER | Écrire le résultat
+@end
+= \text{cycles} = n + (k - 1) + \text{attentes}
+@code 08_pipeline.py
+## Les trois aléas
+- **De données** : une instruction attend le résultat de la précédente. Un raccourci entre étages (**forwarding**) évite presque toutes les attentes. Il reste la lecture en mémoire, qui coûte un cycle.
+- **De contrôle** : après un saut, que lire ? On **prédit**. Une erreur jette tout ce qui était commencé.
+- **De structure** : deux instructions veulent la même pièce.
+Le compilateur déplace une instruction indépendante dans le trou : 9 cycles au lieu de 10, sans rien changer au résultat.
+> **Trier un tableau peut accélérer la boucle qui suit** : le test devient prévisible. Voilà un effet que l'on ne comprend qu'en connaissant le pipeline.
+? 100 instructions, 5 étages, aucune attente ? | 104 cycles.
+? Pourquoi pas 50 étages ? | Chaque erreur de prédiction coûterait 50 cycles, et les registres entre étages prennent du temps eux aussi.
+# familles | Les familles | x86, ARM, RISC-V
+lead: Ton téléphone et ton PC font le même travail avec deux philosophies opposées. Et une troisième famille, ouverte, arrive partout.
+but: Comparer CISC et RISC et lire un peu d'assembleur moderne.
+prep: Le pipeline.
+@table | CISC (x86) | RISC (ARM, RISC-V)
+Longueur des instructions | De 1 à 15 octets | 4 octets, ou 2 en version compacte
+Calcul en mémoire | Oui : `add ax, [si]` | Non : charger, calculer, ranger
+Registres | 8, puis 16 | 32 environ
+Décodage | Compliqué | Simple, facile à paralléliser
+@end
+Les x86 d'aujourd'hui découpent leurs instructions en petites opérations internes, très proches du RISC. **La différence est devenue une affaire de façade et d'histoire**, plus que de vitesse.
+@snippet La même addition, sur trois machines
+8086      add  ax, [si]
+
+ARM       ldr  r1, [r2]
+          add  r0, r0, r1
+
+RISC-V    lw   t1, 0(a0)
+          add  t0, t0, t1
+@end
+**RISC-V** est un jeu d'instructions libre : n'importe qui peut fabriquer une puce sans payer de licence. On le trouve déjà dans des microcontrôleurs bon marché.
+## Aller encore plus vite
+- **Superscalaire** : plusieurs instructions par cycle.
+- **Exécution dans le désordre** : on n'attend pas une instruction bloquée.
+- **Vectoriel** : une instruction, seize nombres. Essentiel en image et en IA.
+- **Plusieurs cœurs**, limités par la part du travail qui reste seule.
+= \text{gain} = \frac{1}{(1-p) + p/n}
+? 90 % du travail se partage, 8 cœurs. Gain ? | $1/(0{,}1+0{,}9/8) = 4{,}7$. Et jamais plus de 10, même avec mille cœurs.
+? Pourquoi un téléphone utilise-t-il ARM ? | Consommation, licences adaptées aux puces sur mesure, et un écosystème complet. Le jeu d'instructions seul n'explique pas tout.
+@part Projets | Trois constructions complètes.
+# projet1 | Calculatrice | Projet 1 : une calculatrice en 323 octets
+lead: `(12+30)*2`. Des priorités, des parenthèses, des erreurs à refuser. Sans aucune bibliothèque, et dans moins de place qu'un court message.
+but: Écrire un analyseur récursif en assembleur.
+prep: La pile, dialoguer.
+## L'idée
+Trois sous-programmes qui s'appellent :
+@flow Expression::termes séparés par + et − | Terme::facteurs séparés par × et ÷ | Facteur::un nombre, ou (expression)
+La priorité n'est écrite nulle part : elle vient de l'**ordre des appels**. Et comme `facteur` peut rappeler `expression`, les parenthèses s'emboîtent sans limite. La pile retient tout.
+@code projet1_calculatrice.asm
+## Les cas limites
+- `300*300` dépasse 32 767 : le drapeau O le dit, le programme refuse au lieu de mentir.
+- `8/(4-4)` : on teste avant de diviser.
+- `-7*(3-10)/2` donne 24 : la division entière coupe vers zéro.
+> Compare avec du C : `imul`, puis `jo`. En C, un débordement signé passe en silence. L'assembleur voit ce que le langage cache.
+? Pourquoi `push ax` avant `call terme` ? | L'appel écrase AX. Le résultat partiel doit attendre sur la pile.
+? À toi : ajoute le reste de la division, `%`. | Comme `/`, puis prendre DX au lieu de AX après `idiv`.
+# projet2 | Ton processeur | Projet 2 : construire un processeur
+lead: Seize instructions, huit registres. À la fin, tu auras un jeu d'instructions, un assembleur et une machine qui trie des nombres.
+but: Concevoir un codage d'instructions et le faire tourner.
+prep: La boucle, la pile.
+## Le format
+@table Bits 15 à 12 | 11 à 9 | 8 à 6 | 5 à 0
+Code de l'opération | Registre résultat | Registre lu | Second registre, ou constante
+@end
+**Tout est au même endroit** dans chaque instruction : décoder revient à regarder des fils. Et `r0` vaut toujours zéro : `BEQ r0, r0, fin` devient un saut simple, sans instruction de plus.
+@code projet2_processeur.py
+## Ce que montre l'essai
+Lis une ligne en binaire et retrouve les champs à la main. Puis suis `etape` : les cinq commentaires sont les cinq étages du pipeline.
+300 tableaux au hasard, 300 triés. **Un processeur se vérifie sur des programmes, pas sur des instructions isolées.**
+Il lui manque une pile : `JAL` range l'adresse de retour dans un registre. Un second appel l'écraserait. À toi de la sauver en mémoire avec `ST`.
+? Une constante de 9 bits signée : quelles valeurs ? | De −256 à 255. Pour 1000, il faut deux instructions : `LDI`, puis `SHL` et `ADDI`.
+? Comment ajouter une 17e instruction ? | Plus de place dans 4 bits. On peut réutiliser les 3 bits libres du format à trois registres.
+? Et pour en faire une vraie puce ? | La fonction `etape` se traduit presque ligne à ligne en VHDL. La formation VHDL t'en donne les moyens.
+# projet3 | Moteur pas à pas | Projet 3 : un moteur, un 8255, un minuteur
+lead: Le moteur part d'une position inconnue. Il doit trouver son origine, puis suivre une liste de positions, sans perdre un seul pas.
+but: Partager le travail entre un programme et une interruption.
+prep: Les interruptions, entrées et sorties.
+## Qui fait quoi ?
+- Le **programme principal** réfléchit : chercher l'origine, choisir la prochaine position.
+- L'**interruption** agit, mille fois par seconde : avancer d'un pas quand c'est l'heure.
+Ils se parlent par quelques variables : `reste`, `sens`, `position`.
+@code projet3_moteur.asm
+## Ce que montre l'essai
+La machine autour est simulée par `banc_moteur.py`. Le moteur part de 37, trouve 0, puis passe par 200, 50, 120 et 0. Zéro pas perdu, et toujours 3 ms entre deux pas : la régularité vient du minuteur, pas du programme.
+## Deux erreurs à connaître
+- **`cli` et `sti`** entourent les écritures liées. Sans eux, une interruption pourrait tomber entre `sens` et `reste`, et partir du mauvais côté.
+- **La phase n'est pas la position.** Ma première version calculait la phase à partir de la position. La remise à zéro à l'origine faisait sauter la phase, et le moteur perdait deux pas, sans aucun message. Seul le banc d'essai l'a montré.
+? Comment ajouter une rampe d'accélération ? | `PERIODE` devient une variable, qui diminue pendant les premiers pas et remonte avant l'arrivée.
+? Pourquoi `push cs`, `pop ds` dans la routine ? | Une interruption peut tomber pendant que DS désigne un autre segment, par exemple dans DOS.
+@part Réviser | Pour l'examen et pour plus tard.
+# examen | Examen corrigé | Un sujet d'examen, corrigé
+lead: Une carte à base de 8086. Cherche avant d'ouvrir.
+but: Enchaîner les méthodes du cours.
+prep: Toutes les leçons.
+? 1. DS = 2000h, BX = 0150h, SI = 0020h. Adresse physique de `[bx + si + 4]` ? | 20000h + 0174h = 20174h.
+? 2. AL = 9Ch, on ajoute 78h. Résultat, C, Z, S, O ? | 114h : AL = 14h, C = 1, Z = 0, S = 0, O = 0 (−100 + 120 = 20).
+? 3. SP = 0100h. Après `push ax`, `push bx`, `pop ax`, que vaut SP ? | 00FEh.
+? 4. Écris le compte des nombres négatifs d'un tableau de 50 mots. | `mov cx,50` ; boucle : `test word [si], 8000h`, `jz suite`, `inc bx` ; `suite: add si,2`, `loop`.
+? 5. Une boucle de 4 instructions, 24 cycles au total, 1000 tours, 5 MHz. Durée ? | $24\,000 / 5\,000\,000 = 4{,}8$ ms.
+? 6. RAM de 64 Ko en 40000h. Équation de sélection ? | A19 à A16 = 0100 : $\overline{A19}\cdot A18\cdot\overline{A17}\cdot\overline{A16}$.
+? 7. ROM de 32 Ko tout en haut : plage ? | F8000h à FFFFFh. Elle contient bien FFFF0h.
+? 8. Le programme principal écrit un compteur de 32 bits, lu par une interruption. Danger ? | Il faut deux écritures de 16 bits. L'interruption peut lire une moitié ancienne et une moitié nouvelle : `cli`, écrire, `sti`.
+? 9. Cache : 5 % d'échecs, 4 cycles et 100 cycles. Temps moyen ? | $4 + 0{,}05\times100 = 9$ cycles.
+? 10. Pipeline à 5 étages : `lw r1`, puis `add r2, r1, r3`. Attente avec raccourcis ? | Un cycle : la donnée n'arrive qu'à la fin de l'étage ME.
+# memo | Formulaire | Formulaire et glossaire
+lead: L'essentiel, sur une page.
+but: Retrouver une instruction ou une formule en dix secondes.
+prep: Rien.
+## Instructions du 8086
+@table Famille | Instructions
+Copier | `mov`, `push`, `pop`, `lea`, `xchg`
+Calculer | `add`, `sub`, `inc`, `dec`, `neg`, `mul`, `imul`, `div`, `idiv`
+Logique | `and`, `or`, `xor`, `not`, `test`
+Décaler | `shl`, `shr`, `sar`, `rol`, `ror`, de 1 ou de CL
+Sauter | `jmp`, `je`, `jne`, `jg`, `jl`, `ja`, `jb`, `jo`, `loop`
+Appeler | `call`, `ret`, `int`, `iret`
+Ports | `in`, `out`
+Interruptions | `cli`, `sti`
+@end
+## Formules
+@table Sujet | Formule
+Adresse physique | $segment \times 16 + décalage$
+Vecteur $n$ | Adresse $4n$
+Mémoire de $n$ fils | $2^n$ cases
+Temps d'exécution | $instructions \times CPI / f$
+Cache | $t_c + échecs \times t_m$
+Pipeline | $n + k - 1 + attentes$
+Amdahl | $1/((1-p)+p/n)$
+@end
+## Glossaire
+@table Mot | Sens | En anglais
+Compteur de programme | Adresse de l'instruction suivante | program counter
+Drapeau | Bit d'information sur un résultat | flag
+Pile | Dernier entré, premier sorti | stack
+Vecteur | Adresse d'une routine d'interruption | vector
+Scrutation | Demander sans arrêt | polling
+Mot | 16 bits sur le 8086 | word
+Aléa | Blocage du pipeline | hazard
+Antémémoire | Cache | cache
+@end
